@@ -3,7 +3,7 @@ from __future__ import annotations
 import ctypes
 import time
 from dataclasses import dataclass
-from typing import ClassVar
+from typing import ClassVar, Protocol
 
 IOX2_MAGIC = b"CIPCIOX2"
 IOX2_VERSION = 1
@@ -11,6 +11,108 @@ IOX2_VERSION = 1
 CUDA_IPC_HANDLE_BYTES = 64
 STREAM_NAME_BYTES = 32
 LAYOUT_BYTES = 32
+
+CODEC_H264 = 1
+CODEC_HEVC = 2
+DEFAULT_MAX_PAYLOAD_BYTES = 4 * 1024 * 1024
+
+
+class EncodedPacketLike(Protocol):
+    sequence_number: int
+    timestamp_ns: int
+    codec: str
+    width: int
+    height: int
+    fps: float
+    payload: bytes
+    is_keyframe: bool
+    has_headers: bool
+    stream_id: int
+
+
+class EncodedVideoSample(ctypes.Structure):
+    """Fixed-size iceoryx2 payload carrying one encoded video access unit."""
+
+    _fields_ = [
+        ("sequence_number", ctypes.c_uint64),
+        ("timestamp_ns", ctypes.c_uint64),
+        ("codec", ctypes.c_uint32),
+        ("width", ctypes.c_uint32),
+        ("height", ctypes.c_uint32),
+        ("fps_num", ctypes.c_uint32),
+        ("fps_den", ctypes.c_uint32),
+        ("payload_size", ctypes.c_uint32),
+        ("is_keyframe", ctypes.c_uint8),
+        ("has_headers", ctypes.c_uint8),
+        ("stream_id", ctypes.c_uint8),
+        ("reserved0", ctypes.c_uint8),
+        ("reserved1", ctypes.c_uint32),
+        ("payload", ctypes.c_uint8 * DEFAULT_MAX_PAYLOAD_BYTES),
+    ]
+
+    @staticmethod
+    def type_name() -> str:
+        return "EncodedVideoSample.v1.max4MiB"
+
+
+def codec_name(codec: int) -> str:
+    if codec == CODEC_H264:
+        return "h264"
+    if codec == CODEC_HEVC:
+        return "hevc"
+    return f"unknown({codec})"
+
+
+def codec_from_name(name: str) -> int:
+    n = name.lower()
+    if n in ("h264", "avc"):
+        return CODEC_H264
+    if n in ("hevc", "h265"):
+        return CODEC_HEVC
+    raise ValueError(f"unsupported codec: {name}")
+
+
+def encoded_service_name(prefix: str, stream_name: str) -> str:
+    """Build the iceoryx2 service name for encoded access-unit samples."""
+    return f"{prefix.rstrip('/')}/{stream_name}"
+
+
+def encoded_payload_bytes(msg: EncodedVideoSample) -> bytes:
+    """Copy the valid payload bytes from an encoded iceoryx2 sample."""
+    n = int(msg.payload_size)
+    cap = len(msg.payload)
+
+    if n < 0 or n > cap:
+        raise RuntimeError(f"invalid encoded payload_size: {n} > {cap}")
+
+    if n == 0:
+        return b""
+
+    return bytes(msg.payload[:n])
+
+
+def write_encoded_payload(dst_sample: EncodedVideoSample, payload: bytes) -> None:
+    if len(payload) > len(dst_sample.payload):
+        raise RuntimeError(
+            f"encoded packet too large: {len(payload)} > {len(dst_sample.payload)}"
+        )
+    dst_sample.payload_size = len(payload)
+    dst_sample.payload[: len(payload)] = payload
+
+
+def fill_encoded_video_sample(dst_sample: EncodedVideoSample, pkt: EncodedPacketLike) -> None:
+    """Fill an EncodedVideoSample from a DepthAI-like encoded packet object."""
+    dst_sample.sequence_number = int(pkt.sequence_number)
+    dst_sample.timestamp_ns = int(pkt.timestamp_ns)
+    dst_sample.codec = codec_from_name(pkt.codec)
+    dst_sample.width = int(pkt.width)
+    dst_sample.height = int(pkt.height)
+    dst_sample.fps_num = int(round(float(pkt.fps) * 1000.0))
+    dst_sample.fps_den = 1000
+    dst_sample.is_keyframe = 1 if pkt.is_keyframe else 0
+    dst_sample.has_headers = 1 if pkt.has_headers else 0
+    dst_sample.stream_id = int(pkt.stream_id)
+    write_encoded_payload(dst_sample, pkt.payload)
 
 
 class Iox2PayloadError(RuntimeError):

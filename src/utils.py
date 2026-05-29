@@ -131,18 +131,32 @@ def layout_for_channels(channels: int) -> str:
         return LAYOUT_RGBA_CHW
     raise RuntimeError(f"unsupported channel count for IPC layout: {channels}")
 
+
 def service_base_name(prefix: str, stream_name: str) -> str:
-    prefix = prefix.strip("/").replace("\\", "/")
-    stream = "".join(ch if ch.isalnum() or ch in ("_", "-") else "_" for ch in stream_name)
-    return f"{prefix}/{stream}"
+    try:
+        from .msg import service_base_name as _service_base_name
+    except ImportError:
+        from msg import service_base_name as _service_base_name
+
+    return _service_base_name(prefix, stream_name)
 
 
 def stream_info_service_name(prefix: str, stream_name: str) -> str:
-    return f"{service_base_name(prefix, stream_name)}/StreamInfo"
+    try:
+        from .msg import stream_info_service_name as _stream_info_service_name
+    except ImportError:
+        from msg import stream_info_service_name as _stream_info_service_name
+
+    return _stream_info_service_name(prefix, stream_name)
 
 
 def frame_ready_service_name(prefix: str, stream_name: str) -> str:
-    return f"{service_base_name(prefix, stream_name)}/FrameReady"
+    try:
+        from .msg import frame_ready_service_name as _frame_ready_service_name
+    except ImportError:
+        from msg import frame_ready_service_name as _frame_ready_service_name
+
+    return _frame_ready_service_name(prefix, stream_name)
 
 
 def now_ns() -> int:
@@ -200,10 +214,6 @@ def torch_tensor_to_cupy_view(t: torch.Tensor):
     except Exception:
         # Compatibility fallback.
         return cp.fromDlpack(torch.utils.dlpack.to_dlpack(t))
-
-
-def now_ns() -> int:
-    return time.time_ns()
 
 
 class SocketFeeder:

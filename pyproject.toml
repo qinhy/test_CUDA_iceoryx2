@@ -19,6 +19,7 @@ dependencies = [
     "pynvvideocodec",
     "pytest>=9.0.3",
     "iceoryx2>=0.9.0",
+    "pydantic>=2.13.4",
 ]
 
 [tool.uv.sources]
